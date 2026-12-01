@@ -8,6 +8,27 @@
         "value": "instrument serif",
         "createdAt": "2026-11-21T18:20:57.354Z",
         "reason": "Project design system: DESIGN.md names Instrument Serif as the headline face; predates this session"
+      },
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "files": ["tests/utils/minutesHtml.test.ts"],
+        "createdAt": "2026-12-01T09:23:59.742Z",
+        "reason": "fixture: test input simulating Word/Google Docs paste markup; the test asserts these fonts are stripped"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "calibri",
+        "files": ["tests/utils/minutesHtml.test.ts"],
+        "createdAt": "2026-12-01T09:23:59.759Z",
+        "reason": "fixture: test input simulating Word/Google Docs paste markup; the test asserts these fonts are stripped"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "arial\">resolved</span></b>",
+        "files": ["tests/utils/minutesHtml.test.ts"],
+        "createdAt": "2026-12-01T09:23:59.774Z",
+        "reason": "fixture: test input simulating Word/Google Docs paste markup; the test asserts these fonts are stripped"
       }
     ]
   }

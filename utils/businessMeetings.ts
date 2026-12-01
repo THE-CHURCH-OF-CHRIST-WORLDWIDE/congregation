@@ -4,6 +4,8 @@ import type {
   BusinessMeetingDraft,
   MeetingType,
   MinuteItem,
+  MinutesAttachment,
+  MinutesEntryMode,
   MotionOutcome,
 } from '~/types/businessMeetings'
 
@@ -59,7 +61,15 @@ export function newActionPoint(): ActionPoint {
   return { id: rowId('a'), task: '', assignedTo: '', dueDate: '', done: false }
 }
 
-export function emptyMeeting(today: string): BusinessMeetingDraft {
+/**
+ * A blank meeting. `entryMode` defaults to `form` because `normaliseMeeting` builds on this, and
+ * a stored meeting with no mode predates document mode — so it was entered through the form.
+ * The editor passes `document` for a brand-new meeting.
+ */
+export function emptyMeeting(
+  today: string,
+  entryMode: MinutesEntryMode = 'form'
+): BusinessMeetingDraft {
   return {
     title: 'Business Meeting',
     meetingType: 'regular',
@@ -68,6 +78,9 @@ export function emptyMeeting(today: string): BusinessMeetingDraft {
     venue: '',
     chairperson: '',
     secretary: '',
+    entryMode,
+    minutesHtml: '',
+    attachments: [],
     present: [],
     apologies: [],
     absent: [],
@@ -113,6 +126,11 @@ export function normaliseMeeting(id: string, data: Partial<BusinessMeeting>): Bu
     apologies: data.apologies ?? [],
     absent: data.absent ?? [],
     inAttendance: data.inAttendance ?? [],
+    entryMode: data.entryMode === 'document' ? 'document' : 'form',
+    minutesHtml: typeof data.minutesHtml === 'string' ? data.minutesHtml : '',
+    attachments: Array.isArray(data.attachments)
+      ? data.attachments.filter((a): a is MinutesAttachment => !!a?.url)
+      : [],
     previousMinutes: { ...base.previousMinutes, ...data.previousMinutes },
     nextMeeting: { ...base.nextMeeting, ...data.nextMeeting },
   }
@@ -161,4 +179,49 @@ export function openActionPoints(meetings: BusinessMeeting[]) {
         .filter((a) => !a.done && a.task.trim())
         .map((a) => ({ ...a, meetingId: m.id, meetingDate: m.date, meetingTitle: m.title }))
     )
+}
+
+/** File types accepted as minutes: documents, plus photos/scans of signed paper minutes. */
+export const MINUTES_FILE_ACCEPT = '.pdf,.doc,.docx,.odt,.rtf,.txt,.jpg,.jpeg,.png,.webp'
+export const MINUTES_FILE_MAX_BYTES = 20 * 1024 * 1024
+
+export function fileExtension(name: string): string {
+  const m = /\.([a-z0-9]+)$/i.exec(name)
+  return m ? m[1]!.toLowerCase() : ''
+}
+
+export function isAcceptedMinutesFile(name: string): boolean {
+  return MINUTES_FILE_ACCEPT.split(',').includes(`.${fileExtension(name)}`)
+}
+
+/** An icon that says what kind of file an attachment is at a glance. */
+export function attachmentIcon(name: string): string {
+  const ext = fileExtension(name)
+  if (ext === 'pdf') return 'mdi:file-pdf-box'
+  if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'mdi:file-word-box'
+  if (['jpg', 'jpeg', 'png', 'webp'].includes(ext)) return 'mdi:file-image-outline'
+  return 'mdi:file-document-outline'
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
+}
+
+export type AttachmentPreviewKind = 'pdf' | 'image' | 'docx' | 'text' | 'none'
+
+/**
+ * How an attachment can be previewed in the browser. Legacy Word, ODT and RTF have no in-browser
+ * renderer; previewing them would mean sending internal minutes to an outside viewer, so they are
+ * opened or downloaded instead.
+ */
+export function attachmentPreviewKind(name: string): AttachmentPreviewKind {
+  const ext = fileExtension(name)
+  if (ext === 'pdf') return 'pdf'
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) return 'image'
+  if (ext === 'docx') return 'docx'
+  if (ext === 'txt') return 'text'
+  return 'none'
 }

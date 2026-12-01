@@ -493,6 +493,125 @@
     margin-top: 1.15em;
   }
 
+  /*
+   * Minutes pasted from Word/Google Docs or converted from a .docx. Tailwind's reset strips list
+   * bullets, heading sizes and table borders, so they are put back here — the same rules for the
+   * editor and the finished document, so what is typed is what prints.
+   */
+  .minutes-prose {
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    color: var(--c-ink);
+    overflow-wrap: anywhere;
+  }
+  .minutes-prose > * + * {
+    margin-top: 0.75em;
+  }
+  .minutes-prose :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-display);
+    line-height: 1.25;
+    margin-top: 1.25em;
+  }
+  .minutes-prose > :first-child {
+    margin-top: 0;
+  }
+  .minutes-prose h1 {
+    font-size: 1.75rem;
+  }
+  .minutes-prose h2 {
+    font-size: 1.4rem;
+  }
+  .minutes-prose h3 {
+    font-size: 1.2rem;
+  }
+  .minutes-prose :is(h4, h5, h6) {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  .minutes-prose :is(b, strong) {
+    font-weight: 700;
+  }
+  .minutes-prose :is(i, em) {
+    font-style: italic;
+  }
+  .minutes-prose u {
+    text-decoration: underline;
+  }
+  .minutes-prose ul,
+  .minutes-prose ol {
+    padding-left: 1.75em;
+  }
+  .minutes-prose ul {
+    list-style: disc;
+  }
+  .minutes-prose ul ul {
+    list-style: circle;
+  }
+  .minutes-prose ol {
+    list-style: decimal;
+  }
+  .minutes-prose ol[type='a'] {
+    list-style: lower-alpha;
+  }
+  .minutes-prose ol[type='A'] {
+    list-style: upper-alpha;
+  }
+  .minutes-prose ol[type='i'] {
+    list-style: lower-roman;
+  }
+  .minutes-prose ol[type='I'] {
+    list-style: upper-roman;
+  }
+  .minutes-prose li + li {
+    margin-top: 0.25em;
+  }
+  .minutes-prose li > :is(ul, ol) {
+    margin-top: 0.25em;
+  }
+  .minutes-prose blockquote {
+    border-left: 3px solid var(--c-rule-strong);
+    padding-left: 1em;
+    color: var(--c-ink-muted);
+  }
+  .minutes-prose a {
+    color: var(--c-primary);
+    text-decoration: underline;
+  }
+  .minutes-prose hr {
+    border-top: 1px solid var(--c-rule-strong);
+  }
+  .minutes-prose table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+  .minutes-prose :is(th, td) {
+    border: 1px solid var(--c-rule-strong);
+    padding: 0.375rem 0.625rem;
+    text-align: left;
+    vertical-align: top;
+  }
+  .minutes-prose th {
+    font-weight: 600;
+    background: var(--c-surface-muted);
+  }
+  .minutes-prose :is(td, th) > * + * {
+    margin-top: 0.4em;
+  }
+  .minutes-prose img {
+    max-width: 100%;
+    height: auto;
+  }
+  .minutes-prose sup {
+    vertical-align: super;
+    font-size: 0.75em;
+  }
+  .minutes-prose sub {
+    vertical-align: sub;
+    font-size: 0.75em;
+  }
+
   /* ── Buttons & links (public site vocabulary) ── */
   .btn {
     position: relative;

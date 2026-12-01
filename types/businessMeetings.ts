@@ -20,6 +20,28 @@ export type MinutesStatus = 'draft' | 'approved'
 export type MotionOutcome = '' | 'carried' | 'defeated' | 'deferred' | 'withdrawn'
 
 /**
+ * How these minutes were recorded.
+ *
+ * `document` — the minutes were written elsewhere (usually Word) and are uploaded as a file
+ * and/or pasted in with their formatting intact. `form` — the minutes were entered section by
+ * section in the structured editor. Meetings saved before this field existed are `form`.
+ */
+export type MinutesEntryMode = 'document' | 'form'
+
+/** A file filed with the minutes: the minutes themselves, a signed scan, or an appendix. */
+export interface MinutesAttachment {
+  id: string
+  /** The original file name, shown and used for the download. */
+  name: string
+  url: string
+  bytes: number
+  /** MIME type as the browser reported it; may be empty for unusual files. */
+  contentType: string
+  /** ISO timestamp. */
+  uploadedAt: string
+}
+
+/**
  * One discussed item: a matter arising, a report, an agenda item, or any other business.
  * Every field but the title is optional — a report may carry no motion, and an item may be
  * noted without a decision.
@@ -60,6 +82,16 @@ export interface BusinessMeeting {
   chairperson: string
   /** Who took these minutes. */
   secretary: string
+
+  // ── Recording ────────────────────────────────────────────────────────────
+  entryMode: MinutesEntryMode
+  /**
+   * The minutes as formatted HTML (document mode): pasted from Word/Google Docs or converted
+   * from an uploaded `.docx`. Always sanitised with `sanitizeMinutesHtml` before it is stored
+   * and again before it is rendered.
+   */
+  minutesHtml: string
+  attachments: MinutesAttachment[]
 
   // ── Attendance ───────────────────────────────────────────────────────────
   present: string[]

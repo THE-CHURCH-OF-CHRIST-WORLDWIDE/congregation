@@ -22,6 +22,34 @@ describe('normaliseMeeting', () => {
     expect(m.agendaItems[0]).toMatchObject({ title: 'Roof', resolution: '', outcome: '' })
     expect(m.agendaItems[0]!.id).toBeTruthy()
   })
+
+  it('treats a meeting saved before document mode as a form entry', () => {
+    const m = normaliseMeeting('x', { title: 'Old', date: '2025-05-04' })
+    expect(m.entryMode).toBe('form')
+    expect(m.minutesHtml).toBe('')
+    expect(m.attachments).toEqual([])
+  })
+
+  it('keeps document-mode fields and drops attachments without a URL', () => {
+    const m = normaliseMeeting('x', {
+      entryMode: 'document',
+      minutesHtml: '<p>Hi</p>',
+      attachments: [
+        {
+          id: 'a',
+          name: 'a.pdf',
+          url: 'https://x/a.pdf',
+          bytes: 1,
+          contentType: '',
+          uploadedAt: '',
+        },
+        { id: 'b', name: 'b.pdf', url: '' } as never,
+      ],
+    })
+    expect(m.entryMode).toBe('document')
+    expect(m.minutesHtml).toBe('<p>Hi</p>')
+    expect(m.attachments.map((a) => a.id)).toEqual(['a'])
+  })
 })
 
 describe('formatMeetingTime', () => {
