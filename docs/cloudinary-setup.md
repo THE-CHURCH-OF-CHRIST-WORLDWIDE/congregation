@@ -28,8 +28,8 @@ This is the access token that lets the browser POST images directly without expo
    - **Preset name** — anything memorable, e.g. `congregation_unsigned`. Copy this exact string into `.env`.
    - **Signing Mode** — set to **Unsigned**. This is the critical setting.
    - **Folder** — leave blank. The app already files uploads into sub-folders like `congregation/sermons`, `congregation/leaders`, `congregation/gallery`.
-   - **Allowed formats** (recommended) — `jpg, png, webp, gif`.
-   - **Max file size** (recommended) — `5000000` (5 MB), matches the client-side limit.
+   - **Allowed formats** — leave empty, or if you restrict them include the document types too: `jpg, png, webp, gif, pdf, doc, docx, odt, rtf, txt`. Business meeting minutes and lesson handouts are uploaded through the same preset (see [Documents](#documents-minutes-and-handouts) below).
+   - **Max file size** (recommended) — `20000000` (20 MB). Images are capped at 5 MB in the browser after compression; documents at 20 MB.
 4. Click **Save**.
 
 **3. Fill in `.env`**
@@ -66,6 +66,21 @@ npm run dev
 | `Upload preset must be whitelisted for unsigned` | The preset is set to **Signed** mode. Edit it and switch Signing Mode to **Unsigned**. |
 | `Invalid cloud name`                             | Typo, or you copied the dashboard URL instead of just the cloud name string.           |
 | Image uploads but doesn't persist after refresh  | Firestore save failed. Check the browser console and your Firestore security rules.    |
+
+## Documents (minutes and handouts)
+
+Not everything uploaded is an image. Two features upload documents as Cloudinary **raw** files, using the same unsigned preset:
+
+| Feature                                              | Folder                  | Accepted                                                                    | Limit |
+| ---------------------------------------------------- | ----------------------- | --------------------------------------------------------------------------- | ----- |
+| Business meeting minutes (Admin → Business Meetings) | `congregation/minutes`  | PDF, Word (`.doc`, `.docx`), `.odt`, `.rtf`, `.txt`, and JPG/PNG/WebP scans | 20 MB |
+| Sunday School lesson handouts                        | `congregation/handouts` | PDF, Word, PowerPoint                                                       | 20 MB |
+
+Only the file's URL is stored in Firestore. For minutes, a `.docx` or `.txt` is also read in the browser when it is uploaded, and its text (with headings, bold, lists and tables) is saved alongside the link so the minutes can be read and searched on the page. Images in a Word file stay in the uploaded file only.
+
+If minutes fail to upload with `Invalid file format` or similar, the preset's **Allowed formats** list is excluding the document type. Clear it or add the formats above.
+
+Removing a file from the minutes only removes the link. Unsigned uploads cannot delete from Cloudinary, so the file stays in your Media Library until you delete it there.
 
 ## Where the integration lives
 

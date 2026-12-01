@@ -67,4 +67,22 @@ describe('usePagination', () => {
     expect(total.value).toBe(12)
     expect(paginated.value).toHaveLength(5)
   })
+
+  it('re-slices and returns to page 1 when the page size changes', async () => {
+    const { page, perPage, totalPages, paginated, rangeEnd } = usePagination(list(41), 10)
+
+    page.value = 4
+    perPage.value = 20
+    await nextTick()
+
+    expect(page.value).toBe(1)
+    expect(totalPages.value).toBe(3)
+    expect(paginated.value).toHaveLength(20)
+    expect(rangeEnd.value).toBe(20)
+
+    perPage.value = 100
+    await nextTick()
+    expect(totalPages.value).toBe(1)
+    expect(paginated.value).toHaveLength(41)
+  })
 })

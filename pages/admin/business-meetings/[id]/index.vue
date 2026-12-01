@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { BusinessMeeting } from '~/types/businessMeetings'
+import type { BusinessMeeting, MinutesEntryMode } from '~/types/businessMeetings'
 import {
   MEETING_TYPES,
   MINUTES_EDITOR_ROLES,
@@ -11,6 +11,12 @@ import {
   normaliseMeeting,
 } from '~/utils/businessMeetings'
 import { todayIso } from '~/utils/legalText'
+import {
+  MINUTES_HTML_MAX_BYTES,
+  isMinutesHtmlEmpty,
+  minutesHtmlBytes,
+  sanitizeMinutesHtml,
+} from '~/utils/minutesHtml'
 
 definePageMeta({ layout: 'admin', middleware: ['auth'] })
 
@@ -34,7 +40,9 @@ const canManage = computed(() =>
 // ── Draft ──────────────────────────────────────────────────────────────────
 /** The stored meeting, or null while creating one. */
 const stored = computed(() => (isNew.value ? null : store.byId(id.value)))
-const draft = ref<BusinessMeeting>(normaliseMeeting('new', emptyMeeting(todayIso())))
+/** New minutes start in document mode: most are written in Word and uploaded or pasted. */
+const newMeeting = () => normaliseMeeting('new', emptyMeeting(todayIso(), 'document'))
+const draft = ref<BusinessMeeting>(newMeeting())
 const notFound = ref(false)
 
 function clone<T>(v: T): T {
@@ -43,7 +51,7 @@ function clone<T>(v: T): T {
 
 function resetDraft() {
   if (isNew.value) {
-    draft.value = normaliseMeeting('new', emptyMeeting(todayIso()))
+    draft.value = newMeeting()
   } else if (stored.value) {
     draft.value = clone(stored.value)
   }
@@ -94,8 +102,50 @@ const suggestionNames = computed(() => [
   ...memberNames.value.filter((n) => !draft.value.present.includes(n)),
 ])
 
+// ── Entry mode ─────────────────────────────────────────────────────────────
+const entryModes: { value: MinutesEntryMode; label: string; hint: string; icon: string }[] = [
+  {
+    value: 'document',
+    label: 'Upload or paste the minutes',
+    hint: 'Attach the file, or paste from Word or Google Docs with formatting kept.',
+    icon: 'mdi:file-document-arrow-right-outline',
+  },
+  {
+    value: 'form',
+    label: 'Fill in the form',
+    hint: 'Record each part of the meeting, section by section.',
+    icon: 'mdi:form-select',
+  },
+]
+const isDocument = computed(() => draft.value.entryMode === 'document')
+
+/** A `.docx` or `.txt` was uploaded: put its text on the page, asking before replacing any. */
+async function onExtracted({ html, fileName }: { html: string; fileName: string }) {
+  if (!isMinutesHtmlEmpty(draft.value.minutesHtml)) {
+    const ok = await confirm({
+      title: 'Replace the minutes text?',
+      message: `Use the text from ${fileName} in place of what is already in the minutes box? The file stays attached either way.`,
+      confirmLabel: 'Replace',
+    })
+    if (!ok) return
+  }
+  draft.value.minutesHtml = html
+  useToast().success(`Text from ${fileName} added to the minutes`)
+}
+
+const minutesTooLarge = computed(
+  () => minutesHtmlBytes(draft.value.minutesHtml) > MINUTES_HTML_MAX_BYTES
+)
+
 // ── Sections ───────────────────────────────────────────────────────────────
-const sections = [
+const documentSections = [
+  { id: 'details', label: 'Meeting details', icon: 'mdi:information-outline' },
+  { id: 'files', label: 'Minutes document', icon: 'mdi:paperclip' },
+  { id: 'text', label: 'Minutes text', icon: 'mdi:text-box-outline' },
+  { id: 'actions', label: 'Action points', icon: 'mdi:checkbox-marked-circle-outline' },
+]
+
+const formSections = [
   { id: 'details', label: 'Meeting details', icon: 'mdi:information-outline' },
   { id: 'attendance', label: 'Attendance', icon: 'mdi:account-multiple-check-outline' },
   { id: 'opening', label: 'Opening', icon: 'mdi:hands-pray' },
@@ -110,8 +160,17 @@ const sections = [
   { id: 'closing', label: 'Closing', icon: 'mdi:door-closed' },
 ]
 
+const sections = computed(() => (isDocument.value ? documentSections : formSections))
+
+/** "4. Action points" — numbered by where the section sits in the current mode. */
+function sectionTitle(sectionId: string) {
+  const i = sections.value.findIndex((s) => s.id === sectionId)
+  return `${i + 1}. ${sections.value[i]?.label ?? ''}`
+}
+
 const counts = computed<Record<string, number>>(() => ({
   attendance: draft.value.present.length,
+  files: draft.value.attachments.length,
   arising: draft.value.mattersArising.length,
   reports: draft.value.reports.length,
   business: draft.value.agendaItems.length,
@@ -171,6 +230,15 @@ async function save() {
     jump('details')
     return
   }
+  if (minutesTooLarge.value) {
+    useToast().error('The minutes text is too long to save. Upload the document instead.')
+    jump('text')
+    return
+  }
+  // Stored clean, whatever the browser's editor produced. An emptied editor stores nothing.
+  draft.value.minutesHtml = isMinutesHtmlEmpty(draft.value.minutesHtml)
+    ? ''
+    : sanitizeMinutesHtml(draft.value.minutesHtml)
   try {
     if (isNew.value) {
       const { id: _id, ...body } = draft.value
@@ -197,6 +265,15 @@ const approveOpen = ref(false)
 const approvedOn = ref(todayIso())
 
 function openApprove() {
+  if (
+    isDocument.value &&
+    !draft.value.attachments.length &&
+    isMinutesHtmlEmpty(draft.value.minutesHtml)
+  ) {
+    useToast().error('Upload or paste the minutes before approving them')
+    jump('files')
+    return
+  }
   approvedOn.value = todayIso()
   approveOpen.value = true
 }
@@ -365,6 +442,47 @@ onBeforeRouteLeave((to) => {
       </nav>
 
       <div class="flex min-w-0 max-w-3xl flex-1 flex-col gap-5">
+        <!-- How the minutes are recorded -->
+        <fieldset class="rounded-sm border border-rule bg-surface p-4">
+          <legend class="sr-only">How are these minutes recorded?</legend>
+          <p class="mb-3 text-sm font-semibold text-ink">How are these minutes recorded?</p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <label
+              v-for="mode in entryModes"
+              :key="mode.value"
+              :class="[
+                'flex cursor-pointer items-start gap-3 rounded-sm border p-3 transition-colors',
+                draft.entryMode === mode.value
+                  ? 'border-primary bg-primary/5'
+                  : 'border-rule-strong hover:border-ink-subtle',
+              ]"
+            >
+              <input
+                v-model="draft.entryMode"
+                type="radio"
+                name="entry-mode"
+                :value="mode.value"
+                class="sr-only"
+              />
+              <Icon
+                :icon="mode.icon"
+                :class="[
+                  'mt-0.5 shrink-0 text-xl',
+                  draft.entryMode === mode.value ? 'text-primary' : 'text-ink-subtle',
+                ]"
+              />
+              <span class="flex flex-col gap-0.5">
+                <span class="text-sm font-medium text-ink">{{ mode.label }}</span>
+                <span class="text-xs text-ink-muted">{{ mode.hint }}</span>
+              </span>
+            </label>
+          </div>
+          <p class="mt-2 text-xs text-ink-subtle">
+            Switching keeps what you entered in the other mode; only the chosen one is shown and
+            printed.
+          </p>
+        </fieldset>
+
         <!-- 1. Details -->
         <SettingsSection
           id="details"
@@ -395,188 +513,224 @@ onBeforeRouteLeave((to) => {
           </div>
         </SettingsSection>
 
-        <!-- 2. Attendance -->
-        <SettingsSection
-          id="attendance"
-          class="scroll-mt-4"
-          title="2. Attendance"
-          description="Names come from the nominal roll as you type; anyone else can be typed in full."
-        >
-          <div class="flex flex-col gap-4">
-            <NameListInput
-              v-model="draft.present"
-              label="Present"
-              :list="NAMES"
-              helper="Paste a comma-separated list to add many at once."
-            />
-            <div class="grid gap-4 sm:grid-cols-2">
-              <NameListInput v-model="draft.apologies" label="Absent with apology" :list="NAMES" />
-              <NameListInput v-model="draft.absent" label="Absent without apology" :list="NAMES" />
+        <template v-if="isDocument">
+          <!-- 2. Files -->
+          <SettingsSection
+            id="files"
+            class="scroll-mt-4"
+            :title="sectionTitle('files')"
+            description="The minutes as written: Word or PDF, or a photo of the signed copy. A Word file's text is also shown on the page, formatting included."
+          >
+            <MinutesFiles v-model="draft.attachments" @extracted="onExtracted" />
+          </SettingsSection>
+
+          <!-- 3. Text -->
+          <SettingsSection
+            id="text"
+            class="scroll-mt-4"
+            :title="sectionTitle('text')"
+            description="Paste the minutes from Word or Google Docs — headings, bold, lists and tables are kept. Optional when a file is attached, but it makes the minutes readable and searchable here."
+          >
+            <RichMinutesEditor v-model="draft.minutesHtml" label="Minutes text" />
+            <p v-if="minutesTooLarge" class="mt-2 text-xs font-medium text-error" role="alert">
+              This text is too long to save here. Upload the document instead, and keep the text box
+              for a summary.
+            </p>
+          </SettingsSection>
+        </template>
+
+        <template v-else>
+          <!-- 2. Attendance -->
+          <SettingsSection
+            id="attendance"
+            class="scroll-mt-4"
+            title="2. Attendance"
+            description="Names come from the nominal roll as you type; anyone else can be typed in full."
+          >
+            <div class="flex flex-col gap-4">
+              <NameListInput
+                v-model="draft.present"
+                label="Present"
+                :list="NAMES"
+                helper="Paste a comma-separated list to add many at once."
+              />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <NameListInput
+                  v-model="draft.apologies"
+                  label="Absent with apology"
+                  :list="NAMES"
+                />
+                <NameListInput
+                  v-model="draft.absent"
+                  label="Absent without apology"
+                  :list="NAMES"
+                />
+              </div>
+              <NameListInput
+                v-model="draft.inAttendance"
+                label="In attendance (visitors, guests)"
+                :list="NAMES"
+              />
+              <label class="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+                <input
+                  v-model="draft.quorumPresent"
+                  type="checkbox"
+                  class="size-4 rounded-sm accent-primary"
+                />
+                The chair declared a quorum present
+              </label>
             </div>
-            <NameListInput
-              v-model="draft.inAttendance"
-              label="In attendance (visitors, guests)"
-              :list="NAMES"
-            />
-            <label class="flex min-h-10 items-center gap-2.5 text-sm text-ink">
-              <input
-                v-model="draft.quorumPresent"
-                type="checkbox"
-                class="size-4 rounded-sm accent-primary"
-              />
-              The chair declared a quorum present
-            </label>
-          </div>
-        </SettingsSection>
+          </SettingsSection>
 
-        <!-- 3. Opening -->
-        <SettingsSection
-          id="opening"
-          class="scroll-mt-4"
-          title="3. Opening"
-          description="Opening prayer and the chairperson's welcome."
-        >
-          <div class="flex flex-col gap-4">
-            <Input
-              v-model="draft.openingPrayerBy"
-              label="Opening prayer by"
-              :list="NAMES"
-              placeholder="Name"
-            />
-            <Textarea
-              v-model="draft.openingRemarks"
-              label="Opening remarks"
-              :rows="3"
-              placeholder="Welcome, scripture reading, the purpose of the meeting…"
-            />
-          </div>
-        </SettingsSection>
-
-        <!-- 4. Previous minutes -->
-        <SettingsSection
-          id="previous"
-          class="scroll-mt-4"
-          title="4. Minutes of the previous meeting"
-          description="Reading, corrections and adoption of the last meeting's minutes."
-        >
-          <div class="flex flex-col gap-4">
-            <Input
-              v-model="draft.previousMinutes.readBy"
-              label="Read by"
-              :list="NAMES"
-              placeholder="Name"
-            />
-            <Textarea
-              v-model="draft.previousMinutes.corrections"
-              label="Corrections or amendments"
-              :rows="2"
-              placeholder="Leave empty if there were none."
-            />
-            <label class="flex min-h-10 items-center gap-2.5 text-sm text-ink">
-              <input
-                v-model="draft.previousMinutes.adopted"
-                type="checkbox"
-                class="size-4 rounded-sm accent-primary"
-              />
-              Adopted as a true record
-            </label>
-            <div v-if="draft.previousMinutes.adopted" class="grid gap-4 sm:grid-cols-2">
+          <!-- 3. Opening -->
+          <SettingsSection
+            id="opening"
+            class="scroll-mt-4"
+            title="3. Opening"
+            description="Opening prayer and the chairperson's welcome."
+          >
+            <div class="flex flex-col gap-4">
               <Input
-                v-model="draft.previousMinutes.movedBy"
-                label="Moved by"
+                v-model="draft.openingPrayerBy"
+                label="Opening prayer by"
                 :list="NAMES"
                 placeholder="Name"
               />
+              <Textarea
+                v-model="draft.openingRemarks"
+                label="Opening remarks"
+                :rows="3"
+                placeholder="Welcome, scripture reading, the purpose of the meeting…"
+              />
+            </div>
+          </SettingsSection>
+
+          <!-- 4. Previous minutes -->
+          <SettingsSection
+            id="previous"
+            class="scroll-mt-4"
+            title="4. Minutes of the previous meeting"
+            description="Reading, corrections and adoption of the last meeting's minutes."
+          >
+            <div class="flex flex-col gap-4">
               <Input
-                v-model="draft.previousMinutes.secondedBy"
-                label="Seconded by"
+                v-model="draft.previousMinutes.readBy"
+                label="Read by"
                 :list="NAMES"
                 placeholder="Name"
               />
+              <Textarea
+                v-model="draft.previousMinutes.corrections"
+                label="Corrections or amendments"
+                :rows="2"
+                placeholder="Leave empty if there were none."
+              />
+              <label class="flex min-h-10 items-center gap-2.5 text-sm text-ink">
+                <input
+                  v-model="draft.previousMinutes.adopted"
+                  type="checkbox"
+                  class="size-4 rounded-sm accent-primary"
+                />
+                Adopted as a true record
+              </label>
+              <div v-if="draft.previousMinutes.adopted" class="grid gap-4 sm:grid-cols-2">
+                <Input
+                  v-model="draft.previousMinutes.movedBy"
+                  label="Moved by"
+                  :list="NAMES"
+                  placeholder="Name"
+                />
+                <Input
+                  v-model="draft.previousMinutes.secondedBy"
+                  label="Seconded by"
+                  :list="NAMES"
+                  placeholder="Name"
+                />
+              </div>
             </div>
-          </div>
-        </SettingsSection>
+          </SettingsSection>
 
-        <!-- 5. Matters arising -->
-        <SettingsSection
-          id="arising"
-          class="scroll-mt-4"
-          title="5. Matters arising"
-          description="Follow-ups on what the previous meeting decided."
-        >
-          <template v-if="carryable.length" #actions>
-            <Button variant="secondary" size="sm" @click="bringForward">
-              <template #icon-left><Icon icon="mdi:arrow-down-bold-box-outline" /></template>
-              Bring forward {{ carryable.length }} open
-            </Button>
-          </template>
-          <MinuteItemsEditor
-            v-model:items="draft.mattersArising"
-            noun="Matter"
-            id-prefix="ma"
-            title-placeholder="e.g. Repairs to the church roof"
-            presenter-label="Reported by"
-            :names="NAMES"
-          />
-        </SettingsSection>
+          <!-- 5. Matters arising -->
+          <SettingsSection
+            id="arising"
+            class="scroll-mt-4"
+            title="5. Matters arising"
+            description="Follow-ups on what the previous meeting decided."
+          >
+            <template v-if="carryable.length" #actions>
+              <Button variant="secondary" size="sm" @click="bringForward">
+                <template #icon-left><Icon icon="mdi:arrow-down-bold-box-outline" /></template>
+                Bring forward {{ carryable.length }} open
+              </Button>
+            </template>
+            <MinuteItemsEditor
+              v-model:items="draft.mattersArising"
+              noun="Matter"
+              id-prefix="ma"
+              title-placeholder="e.g. Repairs to the church roof"
+              presenter-label="Reported by"
+              :names="NAMES"
+            />
+          </SettingsSection>
 
-        <!-- 6. Reports -->
-        <SettingsSection
-          id="reports"
-          class="scroll-mt-4"
-          title="6. Reports"
-          description="Treasurer's report, ministry and committee reports."
-        >
-          <MinuteItemsEditor
-            v-model:items="draft.reports"
-            noun="Report"
-            id-prefix="rp"
-            title-placeholder="e.g. Treasurer's report"
-            presenter-label="Presented by"
-            :names="NAMES"
-          />
-        </SettingsSection>
+          <!-- 6. Reports -->
+          <SettingsSection
+            id="reports"
+            class="scroll-mt-4"
+            title="6. Reports"
+            description="Treasurer's report, ministry and committee reports."
+          >
+            <MinuteItemsEditor
+              v-model:items="draft.reports"
+              noun="Report"
+              id-prefix="rp"
+              title-placeholder="e.g. Treasurer's report"
+              presenter-label="Presented by"
+              :names="NAMES"
+            />
+          </SettingsSection>
 
-        <!-- 7. New business -->
-        <SettingsSection
-          id="business"
-          class="scroll-mt-4"
-          title="7. New business"
-          description="Each item on the agenda: the discussion, what was resolved, and the motion."
-        >
-          <MinuteItemsEditor
-            v-model:items="draft.agendaItems"
-            noun="Agenda item"
-            id-prefix="ag"
-            title-placeholder="e.g. Planning the year-end gospel meeting"
-            presenter-label="Raised by"
-            :names="NAMES"
-            motions-open
-          />
-        </SettingsSection>
+          <!-- 7. New business -->
+          <SettingsSection
+            id="business"
+            class="scroll-mt-4"
+            title="7. New business"
+            description="Each item on the agenda: the discussion, what was resolved, and the motion."
+          >
+            <MinuteItemsEditor
+              v-model:items="draft.agendaItems"
+              noun="Agenda item"
+              id-prefix="ag"
+              title-placeholder="e.g. Planning the year-end gospel meeting"
+              presenter-label="Raised by"
+              :names="NAMES"
+              motions-open
+            />
+          </SettingsSection>
 
-        <!-- 8. AOB -->
-        <SettingsSection
-          id="aob"
-          class="scroll-mt-4"
-          title="8. Any other business"
-          description="Matters raised from the floor that were not on the agenda."
-        >
-          <MinuteItemsEditor
-            v-model:items="draft.otherBusiness"
-            noun="Item"
-            id-prefix="ob"
-            title-placeholder="Subject"
-            presenter-label="Raised by"
-            :names="NAMES"
-          />
-        </SettingsSection>
+          <!-- 8. AOB -->
+          <SettingsSection
+            id="aob"
+            class="scroll-mt-4"
+            title="8. Any other business"
+            description="Matters raised from the floor that were not on the agenda."
+          >
+            <MinuteItemsEditor
+              v-model:items="draft.otherBusiness"
+              noun="Item"
+              id-prefix="ob"
+              title-placeholder="Subject"
+              presenter-label="Raised by"
+              :names="NAMES"
+            />
+          </SettingsSection>
+        </template>
 
-        <!-- 9. Action points -->
+        <!-- Action points: in both modes, because open ones are tracked on the meetings page -->
         <SettingsSection
           id="actions"
           class="scroll-mt-4"
-          title="9. Action points"
+          :title="sectionTitle('actions')"
           description="Who will do what, and by when. Open items are listed on the meetings page until marked done."
           density="sm"
         >
@@ -621,38 +775,40 @@ onBeforeRouteLeave((to) => {
           </SettingsRepeater>
         </SettingsSection>
 
-        <!-- 10. Announcements -->
-        <SettingsSection id="announcements" class="scroll-mt-4" title="10. Announcements">
-          <Textarea
-            v-model="draft.announcements"
-            label="Announcements"
-            label-class="sr-only"
-            :rows="3"
-            placeholder="Anything announced to the meeting."
-          />
-        </SettingsSection>
-
-        <!-- 11. Next meeting -->
-        <SettingsSection id="next" class="scroll-mt-4" title="11. Next meeting">
-          <div class="grid gap-4 sm:grid-cols-3">
-            <Input v-model="draft.nextMeeting.date" type="date" label="Date" />
-            <Input v-model="draft.nextMeeting.time" type="time" label="Time" />
-            <Input v-model="draft.nextMeeting.venue" label="Venue" placeholder="Same venue" />
-          </div>
-        </SettingsSection>
-
-        <!-- 12. Closing -->
-        <SettingsSection id="closing" class="scroll-mt-4" title="12. Closing">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <Input v-model="draft.adjournedAt" type="time" label="Adjourned at" />
-            <Input
-              v-model="draft.closingPrayerBy"
-              label="Closing prayer by"
-              :list="NAMES"
-              placeholder="Name"
+        <template v-if="!isDocument">
+          <!-- 10. Announcements -->
+          <SettingsSection id="announcements" class="scroll-mt-4" title="10. Announcements">
+            <Textarea
+              v-model="draft.announcements"
+              label="Announcements"
+              label-class="sr-only"
+              :rows="3"
+              placeholder="Anything announced to the meeting."
             />
-          </div>
-        </SettingsSection>
+          </SettingsSection>
+
+          <!-- 11. Next meeting -->
+          <SettingsSection id="next" class="scroll-mt-4" title="11. Next meeting">
+            <div class="grid gap-4 sm:grid-cols-3">
+              <Input v-model="draft.nextMeeting.date" type="date" label="Date" />
+              <Input v-model="draft.nextMeeting.time" type="time" label="Time" />
+              <Input v-model="draft.nextMeeting.venue" label="Venue" placeholder="Same venue" />
+            </div>
+          </SettingsSection>
+
+          <!-- 12. Closing -->
+          <SettingsSection id="closing" class="scroll-mt-4" title="12. Closing">
+            <div class="grid gap-4 sm:grid-cols-2">
+              <Input v-model="draft.adjournedAt" type="time" label="Adjourned at" />
+              <Input
+                v-model="draft.closingPrayerBy"
+                label="Closing prayer by"
+                :list="NAMES"
+                placeholder="Name"
+              />
+            </div>
+          </SettingsSection>
+        </template>
 
         <p v-if="stored?.updatedAt" class="text-xs text-ink-subtle">
           Last saved {{ new Date(stored.updatedAt).toLocaleString() }}

@@ -7,6 +7,7 @@ import {
   meetingTypeLabel,
   openActionPoints,
 } from '~/utils/businessMeetings'
+import { minutesPlainText } from '~/utils/minutesHtml'
 
 definePageMeta({ layout: 'admin', middleware: ['auth'] })
 useSeoMeta({ title: 'Business Meetings', description: 'Minutes of church business meetings.' })
@@ -45,13 +46,23 @@ const statusOptions = [
   { label: 'Approved', value: 'approved' },
 ]
 
-/** Search covers what a secretary would remember: the title, people, and what was decided. */
+/**
+ * Search covers what a secretary would remember: the title, people, and what was decided — or,
+ * for uploaded minutes, their text and file names. Cached per meeting object, since pasted minutes
+ * can be long and this runs on every keystroke.
+ */
+const haystackCache = new WeakMap<BusinessMeeting, string>()
 function haystack(m: BusinessMeeting) {
-  return [
+  const hit = haystackCache.get(m)
+  if (hit !== undefined) return hit
+  const text = [
     m.title,
     m.venue,
     m.chairperson,
     m.secretary,
+    ...(m.entryMode === 'document'
+      ? [minutesPlainText(m.minutesHtml), ...m.attachments.map((f) => f.name)]
+      : []),
     ...[...m.agendaItems, ...m.mattersArising, ...m.reports, ...m.otherBusiness].flatMap((i) => [
       i.title,
       i.resolution,
@@ -59,6 +70,8 @@ function haystack(m: BusinessMeeting) {
   ]
     .join(' ')
     .toLowerCase()
+  haystackCache.set(m, text)
+  return text
 }
 
 const filtered = computed(() => {
@@ -210,11 +223,24 @@ async function remove(m: BusinessMeeting) {
                 >
                   {{ m.title || 'Business Meeting' }}
                 </NuxtLink>
-                <p class="text-xs text-ink-muted">{{ meetingTypeLabel(m.meetingType) }}</p>
+                <p class="flex items-center gap-1 text-xs text-ink-muted">
+                  {{ meetingTypeLabel(m.meetingType) }}
+                  <template v-if="m.entryMode === 'document' && m.attachments.length">
+                    ·
+                    <Icon icon="mdi:paperclip" aria-hidden="true" />
+                    <span class="num">{{ m.attachments.length }}</span>
+                    <span class="sr-only">attached</span>
+                  </template>
+                </p>
               </td>
               <td class="px-4 py-3 text-ink-muted">{{ m.chairperson || '—' }}</td>
-              <td class="num px-4 py-3 text-right text-ink-muted">{{ m.present.length }}</td>
-              <td class="num px-4 py-3 text-right text-ink-muted">{{ decisionsCount(m) }}</td>
+              <!-- Uploaded minutes keep attendance and decisions inside the document itself. -->
+              <td class="num px-4 py-3 text-right text-ink-muted">
+                {{ m.entryMode === 'document' ? '—' : m.present.length }}
+              </td>
+              <td class="num px-4 py-3 text-right text-ink-muted">
+                {{ m.entryMode === 'document' ? '—' : decisionsCount(m) }}
+              </td>
               <td class="px-4 py-3">
                 <Badge :variant="m.status === 'approved' ? 'success' : 'warning'" size="sm">
                   <Icon

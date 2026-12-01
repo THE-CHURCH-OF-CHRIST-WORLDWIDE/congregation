@@ -31,10 +31,11 @@ function setMenuButtonRef(id: string, el: Element | ComponentPublicInstance | nu
 // Use injected items if provided, otherwise fall back to store's filtered list
 const sourceMembers = computed(() => props.items ?? membersStore.filteredMembers)
 
-const { page, total, totalPages, paginated, rangeStart, rangeEnd } = usePagination(
+const { page, perPage, total, totalPages, paginated, rangeStart, rangeEnd } = usePagination(
   sourceMembers,
   10
 )
+const perPageOptions = [10, 20, 40, 60, 100]
 
 // Distinguishes "the roll is empty" from "filters excluded everything", so the
 // empty state can say something useful instead of a bare "no members found".
@@ -225,6 +226,8 @@ onUnmounted(() => {
 
     <Pagination
       v-model:page="page"
+      v-model:per-page="perPage"
+      :per-page-options="perPageOptions"
       :total-pages="totalPages"
       :total="total"
       :range-start="rangeStart"
