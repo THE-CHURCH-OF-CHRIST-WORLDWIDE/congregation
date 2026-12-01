@@ -60,19 +60,22 @@ function isPresent(memberId: string, date: string) {
 /**
  * What the open `WorshipPlaceModal` will apply its answer to.
  *
- * `dates` is a list because the row menu marks a whole month in one go — one answer covers all of
- * them rather than putting the same dialog in front of the user four times.
+ * `memberIds` and `dates` are lists because the row menu marks a whole month, and the bulk bar marks
+ * many members, in one go — one answer covers all of them rather than putting the same dialog in
+ * front of the user once per tick.
  *
  * `revert` puts the checkbox back if the dialog is declined. The box is bound with `:checked`
  * rather than `v-model`, so the browser has already drawn it ticked while the store still says
  * absent; without this it would sit there ticked and unsaved.
  */
 const pendingMark = ref<{
-  memberId: string
+  memberIds: string[]
   dates: string[]
   subject: string
   scopeNote: string
   revert: () => void
+  /** Bulk marks clear the selection once applied, so the next batch starts clean. */
+  clearSelection?: boolean
 } | null>(null)
 
 const showWorshipModal = ref(false)
@@ -93,7 +96,7 @@ function toggle(memberId: string, date: string, event: Event) {
 
   const checkbox = event.target as HTMLInputElement
   pendingMark.value = {
-    memberId,
+    memberIds: [memberId],
     dates: [date],
     subject: `${memberName(memberId)} · ${formatDate(date, 'full')}`,
     scopeNote: '',
@@ -112,9 +115,12 @@ function onWorshipConfirmed(details: WorshipDetails) {
   pendingMark.value = null
   showWorshipModal.value = false
   if (!pending) return
-  for (const date of pending.dates) {
-    attendanceStore.setAttendance(pending.memberId, date, props.serviceType, true, details)
+  for (const memberId of pending.memberIds) {
+    for (const date of pending.dates) {
+      attendanceStore.setAttendance(memberId, date, props.serviceType, true, details)
+    }
   }
+  if (pending.clearSelection) selectedIds.value = []
   hasChanged.value = true
 }
 
@@ -155,6 +161,109 @@ const {
   rangeEnd: attTo,
 } = usePagination(filteredMembers, 25)
 
+// ─── Bulk selection ──────────────────────────────────────────────────────────
+/**
+ * Members ticked for a bulk mark. Kept as ids across pages and searches, so you can search for a
+ * family, tick them, search for the next, and mark everyone at once.
+ */
+const selectedIds = ref<string[]>([])
+const selectedSet = computed(() => new Set(selectedIds.value))
+
+// A member removed from the roll must not linger, invisible, in the selection.
+watch(
+  () => membersStore.members,
+  (members) => {
+    const ids = new Set(members.map((m) => m.id))
+    selectedIds.value = selectedIds.value.filter((id) => ids.has(id))
+  }
+)
+
+function isSelected(memberId: string) {
+  return selectedSet.value.has(memberId)
+}
+
+function toggleSelected(memberId: string) {
+  selectedIds.value = isSelected(memberId)
+    ? selectedIds.value.filter((id) => id !== memberId)
+    : [...selectedIds.value, memberId]
+}
+
+const allOnPageSelected = computed(
+  () => pagedMembers.value.length > 0 && pagedMembers.value.every((m) => isSelected(m.id))
+)
+const someOnPageSelected = computed(
+  () => !allOnPageSelected.value && pagedMembers.value.some((m) => isSelected(m.id))
+)
+
+function togglePageSelection() {
+  const pageIds = pagedMembers.value.map((m) => m.id)
+  if (allOnPageSelected.value) {
+    const drop = new Set(pageIds)
+    selectedIds.value = selectedIds.value.filter((id) => !drop.has(id))
+  } else {
+    selectedIds.value = [...new Set([...selectedIds.value, ...pageIds])]
+  }
+}
+
+/** Offered once a full page is ticked and the search matches more members than fit on it. */
+const canSelectAllMatching = computed(
+  () =>
+    allOnPageSelected.value &&
+    filteredMembers.value.length > pagedMembers.value.length &&
+    filteredMembers.value.some((m) => !isSelected(m.id))
+)
+
+function selectAllMatching() {
+  selectedIds.value = [
+    ...new Set([...selectedIds.value, ...filteredMembers.value.map((m) => m.id)]),
+  ]
+}
+
+function clearSelection() {
+  selectedIds.value = []
+}
+
+/**
+ * Which service the bulk bar marks. Defaults to the latest one that has already happened — the
+ * register is usually filled in just after a service — or the first of the month if none has.
+ */
+const bulkDate = ref('')
+watch(
+  sundaysInMonth,
+  (dates) => {
+    if (dates.includes(bulkDate.value)) return
+    const today = formatDate(new Date(), 'iso')
+    bulkDate.value = [...dates].reverse().find((d) => d <= today) ?? dates[0] ?? ''
+  },
+  { immediate: true }
+)
+
+function bulkMark(present: boolean) {
+  const memberIds = [...selectedIds.value]
+  const date = bulkDate.value
+  if (!memberIds.length || !date) return
+
+  if (!present) {
+    for (const memberId of memberIds) {
+      attendanceStore.setAttendance(memberId, date, props.serviceType, false)
+    }
+    hasChanged.value = true
+    clearSelection()
+    return
+  }
+
+  const count = memberIds.length
+  pendingMark.value = {
+    memberIds,
+    dates: [date],
+    subject: `${count} ${count === 1 ? 'member' : 'members'} · ${formatDate(date, 'full')}`,
+    scopeNote: `This answer applies to all ${count} selected ${count === 1 ? 'member' : 'members'}.`,
+    revert: () => {},
+    clearSelection: true,
+  }
+  showWorshipModal.value = true
+}
+
 // ─── Per-member row menu ─────────────────────────────────────────────────────
 const openRowMenu = ref<string | null>(null)
 
@@ -178,7 +287,7 @@ function markMonth(memberId: string, present: boolean) {
   }
 
   pendingMark.value = {
-    memberId,
+    memberIds: [memberId],
     dates: [...dates],
     subject: `${memberName(memberId)} · ${dates.length} ${props.serviceType} services`,
     scopeNote: `This answer applies to all ${dates.length} services in ${formatDate(props.month + '-01', 'monthYear')}.`,
@@ -281,11 +390,79 @@ function doExport() {
       </div>
     </div>
 
+    <!-- Bulk action bar: appears once any member is ticked. -->
+    <div
+      v-if="selectedIds.length"
+      class="mb-3 flex flex-col gap-3 rounded-sm border border-primary/30 bg-primary/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      role="region"
+      aria-label="Bulk attendance actions"
+    >
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink">
+        <span class="num font-semibold">
+          {{ selectedIds.length }} {{ selectedIds.length === 1 ? 'member' : 'members' }} selected
+        </span>
+        <button
+          v-if="canSelectAllMatching"
+          class="text-sm font-medium text-primary underline-offset-2 hover:underline"
+          @click="selectAllMatching"
+        >
+          Select all {{ filteredMembers.length }}
+        </button>
+        <button
+          class="text-sm text-ink-muted underline-offset-2 hover:text-ink hover:underline"
+          @click="clearSelection"
+        >
+          Clear
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label for="bulk-date" class="text-sm text-ink-muted">Service</label>
+        <div class="relative">
+          <select
+            id="bulk-date"
+            v-model="bulkDate"
+            class="num min-h-9 cursor-pointer appearance-none rounded-md border border-rule-strong bg-surface py-1.5 pl-3 pr-8 text-sm text-ink outline-none transition-[border-color,box-shadow] hover:border-ink-subtle focus:border-primary focus:ring-3 focus:ring-primary/15"
+          >
+            <option v-for="d in sundaysInMonth" :key="d" :value="d">
+              {{ formatDate(d, 'dayMonth') }}
+            </option>
+          </select>
+          <Icon
+            icon="mdi:chevron-down"
+            class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-ink-subtle"
+            aria-hidden="true"
+          />
+        </div>
+        <Button size="sm" :disabled="!bulkDate" @click="bulkMark(true)">
+          <template #icon-left><Icon icon="mdi:check-all" class="text-base" /></template>
+          Mark present
+        </Button>
+        <Button variant="secondary" size="sm" :disabled="!bulkDate" @click="bulkMark(false)">
+          <template #icon-left
+            ><Icon icon="mdi:close-box-multiple-outline" class="text-base"
+          /></template>
+          Mark absent
+        </Button>
+      </div>
+    </div>
+
     <Card padding="none" class="overflow-hidden">
       <div class="max-h-[70vh] overflow-auto">
         <table class="w-full border-separate border-spacing-0 text-sm" role="table">
           <thead class="sticky top-0 z-[2] bg-surface-muted">
             <tr>
+              <th scope="col" class="w-11 border-b border-rule bg-surface-muted py-2.5 pl-4">
+                <input
+                  type="checkbox"
+                  class="select-check"
+                  :checked="allOnPageSelected"
+                  :indeterminate="someOnPageSelected"
+                  :disabled="!pagedMembers.length"
+                  aria-label="Select all members on this page"
+                  @change="togglePageSelection"
+                />
+              </th>
               <th
                 scope="col"
                 class="w-12 border-b border-rule bg-surface-muted px-4 py-2.5 text-left text-xs font-semibold tracking-wide whitespace-nowrap text-ink-muted uppercase"
@@ -325,7 +502,17 @@ function doExport() {
               v-for="(member, idx) in pagedMembers"
               :key="member.id"
               class="group transition-colors hover:bg-surface-muted/70"
+              :class="isSelected(member.id) && 'bg-primary/5'"
             >
+              <td class="border-b border-rule py-1.5 pl-4">
+                <input
+                  type="checkbox"
+                  class="select-check"
+                  :checked="isSelected(member.id)"
+                  :aria-label="`Select ${member.name}`"
+                  @change="toggleSelected(member.id)"
+                />
+              </td>
               <td class="num border-b border-rule px-4 py-1.5 text-ink-subtle">
                 {{ attFrom + idx }}
               </td>
@@ -419,12 +606,12 @@ function doExport() {
               </td>
             </tr>
             <tr v-if="membersStore.loading && !pagedMembers.length">
-              <td :colspan="4 + sundaysInMonth.length" class="px-4">
+              <td :colspan="5 + sundaysInMonth.length" class="px-4">
                 <LoadingState :rows="6" title="Loading register…" />
               </td>
             </tr>
             <tr v-else-if="!pagedMembers.length">
-              <td :colspan="4 + sundaysInMonth.length" class="px-4">
+              <td :colspan="5 + sundaysInMonth.length" class="px-4">
                 <EmptyState
                   icon="mdi:calendar-check-outline"
                   title="No members to mark"
@@ -472,5 +659,12 @@ input[type='checkbox'].attendance-check {
   width: 20px;
   height: 20px;
   accent-color: var(--c-success);
+}
+
+input[type='checkbox'].select-check {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--c-primary);
 }
 </style>

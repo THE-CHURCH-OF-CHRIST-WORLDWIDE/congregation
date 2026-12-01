@@ -2,6 +2,10 @@
 /**
  * Shared pager. Renders nothing when everything fits on one page, so callers
  * can drop it in unconditionally.
+ *
+ * Pass `perPageOptions` (with `v-model:per-page`) to show a rows-per-page
+ * picker. The pager then stays visible whenever the list is larger than the
+ * smallest option, so choosing "100" never hides the control needed to go back.
  */
 interface Props {
   page: number
@@ -11,10 +15,29 @@ interface Props {
   rangeEnd: number
   /** What is being counted, for the summary line. */
   label?: string
+  /** Current page size; required for the picker to show the selection. */
+  perPage?: number
+  /** Page sizes to offer. Omit to hide the picker. */
+  perPageOptions?: number[]
 }
 
 const props = withDefaults(defineProps<Props>(), { label: 'items' })
-const emit = defineEmits<{ 'update:page': [page: number] }>()
+const emit = defineEmits<{ 'update:page': [page: number]; 'update:perPage': [perPage: number] }>()
+
+const showPerPage = computed(() => !!props.perPageOptions?.length && props.perPage != null)
+
+const visible = computed(() => {
+  if (props.totalPages > 1) return true
+  if (!showPerPage.value) return false
+  return props.total > Math.min(...props.perPageOptions!)
+})
+
+const perPageId = useId()
+
+function onPerPageChange(e: Event) {
+  const value = Number((e.target as HTMLSelectElement).value)
+  if (value && value !== props.perPage) emit('update:perPage', value)
+}
 
 /**
  * Windowed page numbers with ellipses, so a hundred pages don't produce a
@@ -42,14 +65,35 @@ function go(p: number) {
 
 <template>
   <div
-    v-if="totalPages > 1"
+    v-if="visible"
     class="flex flex-col items-center justify-between gap-3 border-t border-rule px-4 py-3 sm:flex-row"
   >
-    <p class="num text-xs text-ink-muted">
-      Showing {{ rangeStart }}–{{ rangeEnd }} of {{ total }} {{ label }}
-    </p>
+    <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+      <p class="num text-xs text-ink-muted">
+        Showing {{ rangeStart }}–{{ rangeEnd }} of {{ total }} {{ label }}
+      </p>
 
-    <nav class="flex items-center gap-1" aria-label="Pagination">
+      <div v-if="showPerPage" class="flex items-center gap-2">
+        <label :for="perPageId" class="text-xs text-ink-muted">Rows per page</label>
+        <div class="relative">
+          <select
+            :id="perPageId"
+            :value="perPage"
+            class="num min-h-9 cursor-pointer appearance-none rounded-md border border-rule-strong bg-surface py-1.5 pl-3 pr-8 text-[13px] text-ink outline-none transition-[border-color,box-shadow] hover:border-ink-subtle focus:border-primary focus:ring-3 focus:ring-primary/15"
+            @change="onPerPageChange"
+          >
+            <option v-for="n in perPageOptions" :key="n" :value="n">{{ n }}</option>
+          </select>
+          <Icon
+            icon="mdi:chevron-down"
+            class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-ink-subtle"
+            aria-hidden="true"
+          />
+        </div>
+      </div>
+    </div>
+
+    <nav v-if="totalPages > 1" class="flex items-center gap-1" aria-label="Pagination">
       <button
         class="inline-flex size-9 items-center justify-center rounded-md border border-rule-strong bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink disabled:pointer-events-none disabled:opacity-40"
         :disabled="page <= 1"

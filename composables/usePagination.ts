@@ -8,20 +8,22 @@ import type { MaybeRefOrGetter, Ref, ComputedRef } from 'vue'
  * you back to page 1, and deleting the last row of the final page pulls you
  * back rather than stranding you on an empty page.
  */
-export function usePagination<T>(source: MaybeRefOrGetter<T[]>, perPage = 10) {
+export function usePagination<T>(source: MaybeRefOrGetter<T[]>, initialPerPage = 10) {
   const page = ref(1)
+  /** Rows per page. Writable so a page-size picker can change it at runtime. */
+  const perPage = ref(initialPerPage)
 
   const items = computed(() => toValue(source) ?? [])
   const total = computed(() => items.value.length)
-  const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage)))
+  const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
 
   const paginated = computed(() =>
-    items.value.slice((page.value - 1) * perPage, page.value * perPage)
+    items.value.slice((page.value - 1) * perPage.value, page.value * perPage.value)
   )
 
   /** 1-based index of the first row on this page (0 when the list is empty). */
-  const rangeStart = computed(() => (total.value === 0 ? 0 : (page.value - 1) * perPage + 1))
-  const rangeEnd = computed(() => Math.min(page.value * perPage, total.value))
+  const rangeStart = computed(() => (total.value === 0 ? 0 : (page.value - 1) * perPage.value + 1))
+  const rangeEnd = computed(() => Math.min(page.value * perPage.value, total.value))
 
   // Reset when the list identity changes — a new filter should not leave the
   // reader on page 4 of a 2-page result.
@@ -35,6 +37,11 @@ export function usePagination<T>(source: MaybeRefOrGetter<T[]>, perPage = 10) {
     }
   )
 
+  // A new page size reshuffles every row, so the old page number is meaningless.
+  watch(perPage, () => {
+    page.value = 1
+  })
+
   return {
     page,
     perPage,
@@ -43,5 +50,5 @@ export function usePagination<T>(source: MaybeRefOrGetter<T[]>, perPage = 10) {
     paginated: paginated as ComputedRef<T[]>,
     rangeStart,
     rangeEnd,
-  } satisfies Record<string, unknown> & { page: Ref<number> }
+  } satisfies Record<string, unknown> & { page: Ref<number>; perPage: Ref<number> }
 }
